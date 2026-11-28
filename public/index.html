@@ -307,8 +307,8 @@ body{background:var(--bg) url('/texture.webp');color:var(--text);font-family:'In
       <div><div>Recipes</div><small>Craft formulas</small></div>
     </div>
     <div class="nav-item" data-page="Production" onclick="nav('Production')">
-      <span class="nav-icon">🏭</span>
-      <div><div>Production</div><small>Craft &amp; stock</small></div>
+      <span class="nav-icon">📦</span>
+      <div><div>Stock</div><small>Buy, craft &amp; sell</small></div>
     </div>
   </div>
   <div class="nav-section">
@@ -879,7 +879,7 @@ function show(p){
             (isBoss?'<button class="btn btn-ghost btn-sm" onclick="openAdjustStock(\''+esc(s.product_name)+'\')">Adjust</button>':'')+
           '</div></td></tr>';
       }).join('')+'</tbody></table>':
-      '<div class="empty-state"><div class="icon">📦</div><p>No finished stock — craft something first.</p></div>';
+      '<div class="empty-state"><div class="icon">📦</div><p>No stock yet — buy directly or craft from consumables.</p></div>';
     var craftRows=D.crafts.length?'<table class="data-table"><thead><tr><th>Recipe</th><th>Output</th><th>Batches</th><th>Units Made</th><th>By</th><th>When</th></tr></thead><tbody>'+
       D.crafts.map(function(c){return '<tr>'+
         '<td style="font-weight:700;font-style:italic">'+esc(c.recipe_name||'Deleted recipe')+'</td>'+
@@ -890,9 +890,10 @@ function show(p){
         '<td style="color:var(--text3);font-size:12px">'+timeAgo(c.created)+'</td>'+
       '</tr>';}).join('')+'</tbody></table>':
       '<div class="empty-state"><div class="icon">🏭</div><p>No craft sessions yet.</p></div>';
-    main.innerHTML='<div class="page-header"><div class="page-title-row"><div><h2>PRODUCTION</h2><p>'+totalCrafted+' units crafted total</p></div>'+
-      '<button class="btn btn-primary btn-sm" onclick="openCraft()">🧪 CRAFT</button></div></div>'+
-      '<div class="card row-gap"><div class="card-header"><div class="card-title">FINISHED STOCK</div></div>'+stockRows+'</div>'+
+    main.innerHTML='<div class="page-header"><div class="page-title-row"><div><h2>STOCK</h2><p>Sellable inventory — buy directly or craft from consumables</p></div>'+
+      '<div style="display:flex;gap:8px">'+
+      (isBoss?'<button class="btn btn-ghost btn-sm" onclick="openBuyStock()">🛒 BUY STOCK</button>':'')+'<button class="btn btn-primary btn-sm" onclick="openCraft()">🧪 CRAFT</button></div></div></div>'+
+      '<div class="card row-gap"><div class="card-header"><div class="card-title">INVENTORY</div></div>'+stockRows+'</div>'+
       '<div class="card"><div class="card-header"><div class="card-title">CRAFT HISTORY</div></div>'+craftRows+'</div>';
     return;
   }
@@ -1515,6 +1516,47 @@ async function submitCraft(){
 }
 
 /* ── STOCK ── */
+function openBuyStock(){
+  var cur=D.settings.currency||'R';
+  var html='<div class="modal-overlay open" id="modal-buystk"><div class="modal">'+
+    '<div class="modal-title">🛒 BUY STOCK</div>'+
+    '<p style="color:var(--text2);font-size:13px;margin-bottom:14px">Add any product directly — no recipe needed. Cost is logged as an expense.</p>'+
+    '<div class="form-group"><label class="form-label">Product Name</label><input class="form-input" id="buy-product" placeholder="e.g. Cocaine, Pills, Stolen goods" list="buy-product-list">'+
+      '<datalist id="buy-product-list">'+D.stock.map(function(s){return '<option value="'+esc(s.product_name)+'"></option>';}).join('')+'</datalist>'+
+    '</div>'+
+    '<div class="form-row">'+
+      '<div class="form-group"><label class="form-label">Quantity</label><input class="form-input" id="buy-qty" type="number" min="1" value="1" oninput="calcBuyTotal()"></div>'+
+      '<div class="form-group"><label class="form-label">Cost per Unit ('+cur+')</label><input class="form-input" id="buy-cpu" type="number" min="0" step="0.01" value="0" oninput="calcBuyTotal()"></div>'+
+    '</div>'+
+    '<div id="buy-total-preview" style="font-size:12px;color:var(--text3);margin-bottom:14px;padding:10px;background:rgba(0,0,0,.3);border:1px solid var(--border);border-radius:var(--radius-sm)">Total cost: <strong id="buy-total-val" style="color:var(--red)">'+cur+'0.00</strong> (auto-logged as expense if &gt; 0)</div>'+
+    '<div class="form-group"><label class="form-label">Notes (optional)</label><input class="form-input" id="buy-notes" placeholder="e.g. Supplier, batch info"></div>'+
+    '<div class="modal-footer"><button class="btn btn-ghost" onclick="document.getElementById(\'modal-buystk\').remove()">Cancel</button>'+
+    '<button class="btn btn-primary" onclick="submitBuyStock()">ADD TO STOCK</button></div>'+
+  '</div></div>';
+  document.body.insertAdjacentHTML('beforeend',html);
+}
+function calcBuyTotal(){
+  var q=parseFloat((document.getElementById('buy-qty')||{}).value)||0;
+  var c=parseFloat((document.getElementById('buy-cpu')||{}).value)||0;
+  var el=document.getElementById('buy-total-val');
+  if(el)el.textContent=(D.settings.currency||'R')+fmt(q*c);
+}
+async function submitBuyStock(){
+  var product=((document.getElementById('buy-product')||{}).value||'').trim();
+  var qty=parseInt((document.getElementById('buy-qty')||{}).value)||0;
+  var cpu=parseFloat((document.getElementById('buy-cpu')||{}).value)||0;
+  var notes=((document.getElementById('buy-notes')||{}).value||'').trim();
+  if(!product){toast('Enter a product name','error');return;}
+  if(qty<1){toast('Quantity must be at least 1','error');return;}
+  var r=await api('/api/stock/buy',{product_name:product,quantity:qty,cost_per_unit:cpu,notes:notes||undefined});
+  if(r&&r.ok){
+    var j=await r.json();
+    toast('Added '+qty+' '+product+' to stock'+(j.total>0?' — '+D.settings.currency+fmt(j.total)+' logged as expense':''));
+    var m=document.getElementById('modal-buystk');if(m)m.remove();
+    await load();nav('Production');
+  }else toast('Failed','error');
+}
+
 function openSellStock(product,currentQty){
   var cur=D.settings.currency||'R';
   var html='<div class="modal-overlay open" id="modal-stock"><div class="modal">'+

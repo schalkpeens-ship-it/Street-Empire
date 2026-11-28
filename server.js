@@ -192,6 +192,19 @@ app.post('/api/stock/sell',boss,wrap(async(q,r)=>{
   r.json({ok:true});
 }));
 
+/* BUY stock directly (no crafting required) */
+app.post('/api/stock/buy',boss,wrap(async(q,r)=>{
+  const {product_name,quantity,cost_per_unit,notes}=q.body;
+  if(typeof product_name!=='string'||!product_name.trim()||product_name.length>100)return r.sendStatus(400);
+  if(!Number.isInteger(quantity)||quantity<1||quantity>1e6)return r.sendStatus(400);
+  if(!Number.isFinite(Number(cost_per_unit))||Number(cost_per_unit)<0)return r.sendStatus(400);
+  const name=product_name.trim(),qty=quantity,cpu=Number(cost_per_unit),total=cpu*qty;
+  const n=(notes&&typeof notes==='string')?notes.trim().slice(0,300):'';
+  await db.query('insert into finished_stock(product_name,quantity) values($1,$2) on conflict(product_name) do update set quantity=finished_stock.quantity+excluded.quantity',[name,qty]);
+  if(total>0)await db.query('insert into entries(member,type,item,quantity,price,commission) values($1,$2,$3,$4,$5,$6)',[q.user.id,'expense','Stock – '+name,qty,cpu,0]);
+  r.json({ok:true,total});
+}));
+
 app.use(express.static('public'));
 app.use((e,q,r,n)=>{console.error(e.message);r.status(500).json({error:'Request failed'})});
 (async()=>{
